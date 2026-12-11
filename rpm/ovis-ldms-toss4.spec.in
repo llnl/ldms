@@ -4,7 +4,7 @@
 %bcond_without papi
 %bcond_without infiniband
 %bcond_without dcgm
-%bcond_without rdc
+%bcond_without rocm
 %bcond_without kafka
 %bcond_without slingshot
 %bcond_without rabbitkw
@@ -19,7 +19,7 @@
 
 %ifarch ppc64le
   %undefine with_slurm
-  %undefine with_rdc
+  %undefine with_rocm
   %undefine with_slingshot
   %undefine with_avrokafka
   %undefine with_kafka
@@ -27,7 +27,7 @@
   %undefine with_libfabric
 %endif
 %ifarch aarch64
-  %undefine with_rdc
+  %undefine with_rocm
   %undefine with_slingshot
   %undefine with_avrokafka
   %undefine with_kafka
@@ -35,12 +35,13 @@
 %endif
 
 %global tarball_version @VERSION@
-%global rocm_version 7.14
+%global rocm_version 10.2
 
 %undefine _missing_build_ids_terminate_build
 # Because of the way we handle /opt in TOSS, we can not have a Requires
 # on things in /opt/rocm* (and that is where rdc_bootstrap.so is found).
-%global __requires_exclude ^librdc_bootstrap.*$
+# Similarly exclude libamd_smi.
+%global __requires_exclude ^(librdc_bootstrap|libamd_smi).*$
 
 # Main package
 Summary: OVIS Commands and Libraries
@@ -53,7 +54,7 @@ BuildRoot: %{_tmppath}/%{name}-%{version}-%{release}-root-%(%{__id_u} -n)
 Source: %{name}-%{tarball_version}.tar.gz
 Requires: rpm >= 4.8.0
 %if %{with python}
-Requires: python36
+Requires: python3.12
 %endif
 Requires: openssl
 Requires: boost-regex boost-program-options
@@ -93,8 +94,8 @@ Requires: opensm-devel
 BuildRequires: opensm-devel
 %endif
 %if %{with python}
-BuildRequires: python36-devel
-BuildRequires: python3-Cython
+BuildRequires: python3.12-devel
+BuildRequires: python3.12-Cython
 %endif
 BuildRequires: boost-devel
 BuildRequires: systemd
@@ -152,6 +153,7 @@ This package provides the OVIS commands and libraries.
 %build
 export CFLAGS="-g -O2 -fdiagnostics-color=auto %{optflags}"
 echo "CFLAGS=${CFLAGS}"
+export PYTHON=/usr/bin/python3.12
 %configure \
     CC=gcc CXX=g++ \
     --disable-static \
@@ -173,7 +175,8 @@ echo "CFLAGS=${CFLAGS}"
     %{?with_dcgm:--with-dcgm}%{!?with_dcgm:--without-dcgm} \
     %{?with_infiniband:--enable-infiniband --enable-opa2}%{!?with_infiniband:--disable-infiniband --disable-opa2} \
     %{?with_ibnet:--enable-ibnet}%{!?with_ibnet:--disable-ibnet} \
-    %{?with_rdc:--enable-rdc --with-librdc_bootstrap-prefix=/opt/rocm/core-%{rocm_version} --with-librdc_ras-prefix=/opt/rocm/core-%{rocm_version}/rdc}%{!?with_rdc:--disable-rdc} \
+    %{?with_rocm:--enable-rdc --with-librdc_bootstrap-prefix=/opt/rocm/core-%{rocm_version}}%{!?with_rocm:--disable-rdc} \
+    %{?with_rocm:--enable-amdsmi --with-libamd-smi-prefix=/opt/rocm/core-%{rocm_version}}%{!?with_rocm:--disable-amdsmi} \
     %{?with_kafka:--with-kafka}%{!?with_kafka:--without-kafka} \
     %{?with_avrokafka:--enable-store-avro-kafka}%{!?with_avrokafka:--disable-store-avro-kafka} \
     %{?with_slingshot:--enable-slingshot}%{!?with_slingshot:--disable-slingshot} \
@@ -188,7 +191,7 @@ echo "CFLAGS=${CFLAGS}"
     --with-libpapi-prefix=/usr/papi600 \
     --with-libpfm-prefix=/usr/papi600 \
 %endif
-    --disable-hello_stream || cat config.log
+    --disable-hello_stream
 make V=1 -j 16
 
 %install
@@ -207,9 +210,11 @@ rm -rf $RPM_BUILD_ROOT
 %if %{with dcgm}
 %exclude %{_libdir}/*/*dcgm*
 %endif
-%if %{with rdc}
+%if %{with rocm}
 %exclude %{_bindir}/ldms_rdc_schema_name
+%exclude %{_bindir}/ldms_amdgpu_schema_name
 %exclude %{_libdir}/*/*rdc_sampler*
+%exclude %{_libdir}/*/*amdgpu*
 %endif
 %if %{with tests}
 %exclude %{_bindir}/ldms-static-test.sh
@@ -257,17 +262,19 @@ Doxygen files for ovis package.
 %exclude %{_pkgdocdir}/examples/static-test
 %exclude %{_mandir}/*/*dcgm*
 %exclude %{_mandir}/*/*_rdc_*
+%exclude %{_mandir}/*/*_amdgpu_*
 %exclude %{_mandir}/*/ldms-static-test*
 %exclude %{_mandir}/*/ldms_pll-ldms-static-test*
 
 %if %{with python}
-%package python3
+%package python3.12
 Summary: Python files for LDMS
 Requires: %{name} >= %{version}
-Requires: python36
-%description python3
+Requires: python3.12
+Obsoletes: %{name}-python3
+%description python3.12
 Python files for ovis
-%files python3
+%files python3.12
 %defattr(-,root,root)
 %{_prefix}/lib/python*/site-packages/ovis_ldms
 %{_prefix}/lib/python*/site-packages/ldmsd
@@ -288,11 +295,12 @@ LDMS sampler plugin that supports Nvidia DCGM
 %{_mandir}/*/*dcgm*
 %endif
 
-%if %{with rdc}
+%if %{with rocm}
 %package rdc-sampler
 Summary: LDMS sampler plugin that supports AMD GPUs
 Group: System Environment/Base
 BuildRequires: amdrocm-rdc%{rocm_version}
+BuildRequires: amdrocm-amdsmi%{rocm_version}
 # Because of the way we handle /opt (where rocm is installed)
 # in TOSS, we can not have an explicit Requires on it here.
 #Requires: rocm-%{rocm_version}
@@ -302,8 +310,10 @@ LDMS sampler plugin that supports AMD GPUs
 %defattr(-,root,root,-)
 %{_bindir}/ldms_rdc_schema_name
 %{_libdir}/*/*rdc_sampler*
+%{_bindir}/ldms_amdgpu_schema_name
+%{_libdir}/*/*amdgpu_sampler*
 %{_mandir}/*/*_rdc_*
-%{_mandir}/*/*_rdc_*
+%{_mandir}/*/*_amdgpu_*
 %endif
 
 %package test
