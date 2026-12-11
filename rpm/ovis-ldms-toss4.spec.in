@@ -43,6 +43,11 @@
 # Similarly exclude libamd_smi.
 %global __requires_exclude ^(librdc_bootstrap|libamd_smi).*$
 
+# Build against python3.12 rather than the RHEL 8 default platform-python.
+# brp-mangle-shebangs rewrites "#!/usr/bin/env python3" in installed scripts
+# to %%{__python3}, so this also gives the scripts the correct #! line.
+%global __python3 /usr/bin/python3.12
+
 # Main package
 Summary: OVIS Commands and Libraries
 Name: ovis-ldms
@@ -96,6 +101,7 @@ BuildRequires: opensm-devel
 %if %{with python}
 BuildRequires: python3.12-devel
 BuildRequires: python3.12-Cython
+BuildRequires: python3.12-rpm-macros
 %endif
 BuildRequires: boost-devel
 BuildRequires: systemd
@@ -153,7 +159,7 @@ This package provides the OVIS commands and libraries.
 %build
 export CFLAGS="-g -O2 -fdiagnostics-color=auto %{optflags}"
 echo "CFLAGS=${CFLAGS}"
-export PYTHON=/usr/bin/python3.12
+export PYTHON=%{__python3}
 %configure \
     CC=gcc CXX=g++ \
     --disable-static \
